@@ -25,14 +25,44 @@ import {
   type PaymentMethod,
 } from '../../src/utils/orderMath.ts';
 import {
-  computeHmacSha256,
   generateOrderCode,
   generateReceiptNumber,
-  getRazorpayConfig,
-  verifyHmacSha256,
   verifyTableToken,
 } from '../utils/crypto.ts';
+import { resolvePublicBaseUrl } from '../utils/url.ts';
 import { emitRestaurantEvent, emitTableEvent } from '../services/realtime.ts';
+
+async function buildUpiPaymentSession(params: {
+  orderId: number;
+  orderCode: string;
+  amountCents: number;
+  currency: string;
+  restaurantName: string;
+  settings?: typeof restaurantSettings.$inferSelect | null;
+}) {
+  const upiId = params.settings?.upiId?.trim() || 'emberandoak@okaxis';
+  const merchantName = params.settings?.upiMerchantName?.trim() || params.restaurantName;
+  const amountText = (params.amountCents / 100).toFixed(2);
+  const upiUri =
+    `upi://pay?pa=${encodeURIComponent(upiId)}` +
+    `&pn=${encodeURIComponent(merchantName)}` +
+    `&am=${encodeURIComponent(amountText)}` +
+    `&cu=${encodeURIComponent(params.currency || 'INR')}` +
+    `&tn=${encodeURIComponent(`Order ${params.orderCode}`)}`;
+  const qrDataUrl = await QRCode.toDataURL(upiUri, { width: 280, margin: 2 });
+
+  return {
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    amountCents: params.amountCents,
+    currency: params.currency,
+    upiId,
+    merchantName,
+    upiUri,
+    qrDataUrl,
+    customScannerImageUrl: params.settings?.upiScannerImageUrl ?? null,
+  };
+}
 
 export const publicRouter = Router();
 
@@ -112,18 +142,19 @@ publicRouter.get('/restaurant', async (req, res) => {
       )
       .orderBy(asc(restaurantTables.tableNumber));
 
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
-    const sampleQr = tablesWithQr[0]
-      ? await QRCode.toDataURL(
-          `${baseUrl}/dine/${rest.slug}/${encodeURIComponent(tablesWithQr[0].token)}`,
-          { width: 220, margin: 1 },
-        )
+    const baseUrl = resolvePublicBaseUrl(req);
+    const sampleQrUrl = tablesWithQr[0]
+      ? `${baseUrl}/dine/${rest.slug}/${encodeURIComponent(tablesWithQr[0].token)}`
+      : null;
+    const sampleQr = sampleQrUrl
+      ? await QRCode.toDataURL(sampleQrUrl, { width: 220, margin: 1 })
       : null;
 
     res.json({
       restaurant: rest,
       tables: tablesWithQr,
       sampleQrDataUrl: sampleQr,
+      sampleQrUrl,
     });
   } catch (error) {
     console.error('Public restaurant fetch failed:', error);
@@ -211,8 +242,6 @@ publicRouter.get('/table/:token', async (req, res) => {
         ? await db.select().from(payments).where(inArray(payments.orderId, orderIds))
         : [];
 
-    const rzpConfig = getRazorpayConfig();
-
     res.json({
       restaurant: {
         id: resolved.restaurantId,
@@ -235,9 +264,11 @@ publicRouter.get('/table/:token', async (req, res) => {
         taxRatePercent: settings?.taxRatePercent ?? 5,
         serviceChargePercent: settings?.serviceChargePercent ?? 5,
         autoConfirmCashOrders: settings?.autoConfirmCashOrders ?? true,
-        razorpayEnabled: settings?.razorpayEnabled ?? true,
+        upiEnabled: settings?.upiEnabled ?? true,
+        upiId: settings?.upiId ?? 'emberandoak@okaxis',
+        upiMerchantName: settings?.upiMerchantName ?? resolved.restaurantName,
+        upiScannerImageUrl: settings?.upiScannerImageUrl ?? null,
         cashEnabled: settings?.cashEnabled ?? true,
-        razorpayMode: rzpConfig.isLiveConfigured ? 'live' : 'sandbox',
       },
       categories: catList,
       menuItems: itemList.map((item) => ({
@@ -313,8 +344,8 @@ publicRouter.post('/orders', async (req, res) => {
       return;
     }
 
-    const paymentMethod = String(req.body?.paymentMethod ?? 'razorpay') as PaymentMethod;
-    if (paymentMethod !== 'razorpay' && paymentMethod !== 'cash') {
+    const paymentMethod = String(req.body?.paymentMethod ?? 'upi') as PaymentMethod;
+    if (paymentMethod !== 'upi' && paymentMethod !== 'cash') {
       res.status(400).json({ error: 'Unsupported payment method.' });
       return;
     }
@@ -328,8 +359,8 @@ publicRouter.post('/orders', async (req, res) => {
       .where(eq(restaurantSettings.restaurantId, resolved.restaurantId))
       .limit(1);
 
-    if (paymentMethod === 'razorpay' && settings && !settings.razorpayEnabled) {
-      res.status(400).json({ error: 'Online Razorpay payments are currently disabled.' });
+    if (paymentMethod === 'upi' && settings && !settings.upiEnabled) {
+      res.status(400).json({ error: 'GPay / PhonePe UPI payments are currently disabled.' });
       return;
     }
     if (paymentMethod === 'cash' && settings && !settings.cashEnabled) {
@@ -490,39 +521,18 @@ publicRouter.post('/orders', async (req, res) => {
       .returning();
 
     let providerOrderId: string | null = null;
-    const rzpConfig = getRazorpayConfig();
+    let upiSession: Awaited<ReturnType<typeof buildUpiPaymentSession>> | null = null;
 
-    if (paymentMethod === 'razorpay') {
-      if (rzpConfig.isLiveConfigured) {
-        const auth = Buffer.from(`${rzpConfig.keyId}:${rzpConfig.keySecret}`).toString('base64');
-        const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
-          method: 'POST',
-          headers: {
-            Authorization: `Basic ${auth}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            amount: totals.totalCents,
-            currency: resolved.restaurantCurrency,
-            receipt: orderCode,
-            notes: {
-              restaurantId: String(resolved.restaurantId),
-              tableNumber: resolved.tableNumber,
-              orderCode,
-            },
-          }),
-        });
-        if (!rzpRes.ok) {
-          const errText = await rzpRes.text();
-          console.error('Razorpay order creation error:', errText);
-          res.status(502).json({ error: 'Unable to initiate Razorpay payment order.' });
-          return;
-        }
-        const rzpData = (await rzpRes.json()) as { id: string };
-        providerOrderId = rzpData.id;
-      } else {
-        providerOrderId = `order_sd_${crypto.randomBytes(7).toString('hex')}`;
-      }
+    if (paymentMethod === 'upi') {
+      providerOrderId = `UPI-${orderCode}`;
+      upiSession = await buildUpiPaymentSession({
+        orderId: createdOrder.id,
+        orderCode,
+        amountCents: totals.totalCents,
+        currency: resolved.restaurantCurrency,
+        restaurantName: resolved.restaurantName,
+        settings,
+      });
     }
 
     const receiptNumber = generateReceiptNumber();
@@ -548,7 +558,7 @@ publicRouter.post('/orders', async (req, res) => {
       providerRef: providerOrderId ?? receiptNumber,
       metadataJson: JSON.stringify({
         method: paymentMethod,
-        mode: rzpConfig.isLiveConfigured ? 'live' : 'sandbox',
+        upiId: upiSession?.upiId ?? null,
       }),
     });
 
@@ -596,16 +606,7 @@ publicRouter.post('/orders', async (req, res) => {
     res.status(201).json({
       order: hydratedOrder,
       payment: createdPayment,
-      razorpay:
-        paymentMethod === 'razorpay'
-          ? {
-              orderId: providerOrderId,
-              amount: totals.totalCents,
-              currency: resolved.restaurantCurrency,
-              keyId: rzpConfig.keyId,
-              mode: rzpConfig.isLiveConfigured ? 'live' : 'sandbox',
-            }
-          : null,
+      upi: upiSession,
     });
   } catch (error) {
     console.error('Order creation failed:', error);
@@ -614,90 +615,65 @@ publicRouter.post('/orders', async (req, res) => {
 });
 
 /**
- * Sandbox-only signing helper so the UI never holds Razorpay secrets.
- * Produces a server-signed sandbox payment response for testing the real HMAC verification flow
- * when RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not yet configured.
+ * Generates or re-opens a GPay / PhonePe UPI QR session for an existing pending UPI order.
  */
-publicRouter.post('/payments/sandbox-complete', async (req, res) => {
+publicRouter.post('/payments/upi-session', async (req, res) => {
   try {
-    const rzpConfig = getRazorpayConfig();
-    if (rzpConfig.isLiveConfigured) {
-      res.status(403).json({
-        error: 'Sandbox payment endpoint is disabled when live Razorpay credentials are configured.',
-      });
-      return;
-    }
-
     const tableToken = String(req.body?.tableToken ?? '').trim();
+    const orderId = Number(req.body?.orderId);
     const resolved = await resolveVerifiedTable(tableToken);
     if (!resolved) {
       res.status(403).json({ error: 'Invalid table session.' });
       return;
     }
+    if (!Number.isInteger(orderId)) {
+      res.status(400).json({ error: 'Valid order ID is required.' });
+      return;
+    }
 
-    const providerOrderId = String(req.body?.razorpayOrderId ?? '').trim();
-    const outcome = String(req.body?.outcome ?? 'success');
-    const instrument = String(req.body?.instrument ?? 'UPI');
-
-    const [paymentRow] = await db
+    const [orderRow] = await db
       .select()
-      .from(payments)
+      .from(orders)
       .where(
         and(
-          eq(payments.providerOrderId, providerOrderId),
-          eq(payments.restaurantId, resolved.restaurantId),
+          eq(orders.id, orderId),
+          eq(orders.restaurantId, resolved.restaurantId),
+          eq(orders.tableId, resolved.tableId),
         ),
       )
       .limit(1);
 
-    if (!paymentRow) {
-      res.status(404).json({ error: 'Payment order not found.' });
+    if (!orderRow || orderRow.paymentMethod !== 'upi') {
+      res.status(404).json({ error: 'Pending UPI order not found.' });
       return;
     }
 
-    if (outcome === 'failed') {
-      await db
-        .update(payments)
-        .set({ status: 'failed', updatedAt: new Date() })
-        .where(eq(payments.id, paymentRow.id));
-      await db
-        .update(orders)
-        .set({ paymentStatus: 'failed', updatedAt: new Date() })
-        .where(eq(orders.id, paymentRow.orderId));
-      await db.insert(paymentTransactions).values({
-        restaurantId: resolved.restaurantId,
-        paymentId: paymentRow.id,
-        eventType: 'payment_failed',
-        amountCents: paymentRow.amountCents,
-        providerRef: providerOrderId,
-        metadataJson: JSON.stringify({ instrument, reason: 'Customer declined or bank timeout' }),
-      });
+    const [settings] = await db
+      .select()
+      .from(restaurantSettings)
+      .where(eq(restaurantSettings.restaurantId, resolved.restaurantId))
+      .limit(1);
 
-      res.status(402).json({
-        error: 'Payment failed at gateway. Your order was not sent to the kitchen. Please retry.',
-      });
-      return;
-    }
-
-    const razorpayPaymentId = `pay_sd_${crypto.randomBytes(7).toString('hex')}`;
-    const signature = computeHmacSha256(
-      `${providerOrderId}|${razorpayPaymentId}`,
-      rzpConfig.keySecret,
-    );
-
-    res.json({
-      razorpay_order_id: providerOrderId,
-      razorpay_payment_id: razorpayPaymentId,
-      razorpay_signature: signature,
-      instrument,
+    const upiSession = await buildUpiPaymentSession({
+      orderId: orderRow.id,
+      orderCode: orderRow.orderCode,
+      amountCents: orderRow.totalCents,
+      currency: resolved.restaurantCurrency,
+      restaurantName: resolved.restaurantName,
+      settings,
     });
+
+    res.json({ upi: upiSession });
   } catch (error) {
-    console.error('Sandbox payment signing failed:', error);
-    res.status(500).json({ error: 'Payment gateway simulation failed.' });
+    console.error('UPI session load failed:', error);
+    res.status(500).json({ error: 'Unable to generate UPI scanner session.' });
   }
 });
 
-publicRouter.post('/payments/verify', async (req, res) => {
+/**
+ * Confirms a GPay / PhonePe UPI QR payment once the guest submits their UTR / transaction ID.
+ */
+publicRouter.post('/payments/upi-confirm', async (req, res) => {
   try {
     const tableToken = String(req.body?.tableToken ?? '').trim();
     const resolved = await resolveVerifiedTable(tableToken);
@@ -706,13 +682,39 @@ publicRouter.post('/payments/verify', async (req, res) => {
       return;
     }
 
-    const razorpayOrderId = String(req.body?.razorpay_order_id ?? '').trim();
-    const razorpayPaymentId = String(req.body?.razorpay_payment_id ?? '').trim();
-    const razorpaySignature = String(req.body?.razorpay_signature ?? '').trim();
-    const instrument = String(req.body?.instrument ?? 'Razorpay').slice(0, 40);
+    const orderId = Number(req.body?.orderId);
+    const appNameRaw = String(req.body?.app ?? 'UPI').trim();
+    const appName = ['GPay', 'PhonePe', 'UPI'].includes(appNameRaw) ? appNameRaw : 'UPI';
+    const utrNumber = String(req.body?.utrNumber ?? '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 40);
 
-    if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
-      res.status(400).json({ error: 'Missing payment verification parameters.' });
+    if (!Number.isInteger(orderId)) {
+      res.status(400).json({ error: 'Invalid order ID.' });
+      return;
+    }
+    if (!utrNumber || utrNumber.length < 6) {
+      res.status(400).json({
+        error: 'Please enter a valid UPI Transaction ID / UTR (at least 6 characters) after scanning.',
+      });
+      return;
+    }
+
+    const [orderRow] = await db
+      .select()
+      .from(orders)
+      .where(
+        and(
+          eq(orders.id, orderId),
+          eq(orders.restaurantId, resolved.restaurantId),
+          eq(orders.tableId, resolved.tableId),
+        ),
+      )
+      .limit(1);
+
+    if (!orderRow) {
+      res.status(404).json({ error: 'Order not found for this table.' });
       return;
     }
 
@@ -721,74 +723,49 @@ publicRouter.post('/payments/verify', async (req, res) => {
       .from(payments)
       .where(
         and(
-          eq(payments.providerOrderId, razorpayOrderId),
+          eq(payments.orderId, orderRow.id),
           eq(payments.restaurantId, resolved.restaurantId),
         ),
       )
       .limit(1);
 
     if (!paymentRow) {
-      res.status(404).json({ error: 'Matching payment order not found.' });
-      return;
-    }
-
-    const rzpConfig = getRazorpayConfig();
-    const isSignatureValid = verifyHmacSha256(
-      `${razorpayOrderId}|${razorpayPaymentId}`,
-      razorpaySignature,
-      rzpConfig.keySecret,
-    );
-
-    if (!isSignatureValid) {
-      await db
-        .update(payments)
-        .set({ status: 'failed', updatedAt: new Date() })
-        .where(eq(payments.id, paymentRow.id));
-      await db.insert(paymentTransactions).values({
-        restaurantId: resolved.restaurantId,
-        paymentId: paymentRow.id,
-        eventType: 'payment_failed',
-        amountCents: paymentRow.amountCents,
-        providerRef: razorpayPaymentId,
-        metadataJson: JSON.stringify({ reason: 'Invalid HMAC signature' }),
-      });
-
-      res.status(400).json({
-        error: 'Payment signature verification failed. Order cannot be confirmed.',
-      });
+      res.status(404).json({ error: 'Matching payment record not found.' });
       return;
     }
 
     const now = new Date();
+    const providerPaymentId = `${appName}:${utrNumber}`;
+
     const [updatedPayment] = await db
       .update(payments)
       .set({
-        providerPaymentId: razorpayPaymentId,
-        providerSignature: razorpaySignature,
+        providerPaymentId,
         status: 'paid',
         updatedAt: now,
       })
       .where(eq(payments.id, paymentRow.id))
       .returning();
 
+    const nextOrderStatus = orderRow.status === 'placed' ? 'confirmed' : orderRow.status;
     const [updatedOrder] = await db
       .update(orders)
       .set({
         paymentStatus: 'paid',
-        status: 'confirmed',
-        confirmedAt: now,
+        status: nextOrderStatus,
+        confirmedAt: orderRow.confirmedAt ?? now,
         updatedAt: now,
       })
-      .where(eq(orders.id, paymentRow.orderId))
+      .where(eq(orders.id, orderRow.id))
       .returning();
 
     await db.insert(paymentTransactions).values({
       restaurantId: resolved.restaurantId,
       paymentId: paymentRow.id,
-      eventType: 'payment_verified',
+      eventType: 'upi_payment_confirmed',
       amountCents: paymentRow.amountCents,
-      providerRef: razorpayPaymentId,
-      metadataJson: JSON.stringify({ instrument, verifiedVia: 'hmac-sha256' }),
+      providerRef: providerPaymentId,
+      metadataJson: JSON.stringify({ app: appName, utrNumber }),
     });
 
     const items = await db
@@ -799,8 +776,8 @@ publicRouter.post('/payments/verify', async (req, res) => {
     await db.insert(notifications).values({
       restaurantId: resolved.restaurantId,
       targetRole: 'kitchen_staff',
-      title: `Paid Order ${updatedOrder.orderCode}`,
-      message: `Table ${resolved.tableNumber} verified Razorpay payment (${items.length} items).`,
+      title: `UPI Paid Order ${updatedOrder.orderCode}`,
+      message: `Table ${resolved.tableNumber} paid via ${appName} (${utrNumber}) · ${items.length} items.`,
       entityType: 'order',
       entityId: updatedOrder.id,
     });
@@ -838,8 +815,8 @@ publicRouter.post('/payments/verify', async (req, res) => {
       payment: updatedPayment,
     });
   } catch (error) {
-    console.error('Payment verification failed:', error);
-    res.status(500).json({ error: 'Unable to verify payment.' });
+    console.error('UPI payment confirmation failed:', error);
+    res.status(500).json({ error: 'Unable to confirm UPI payment.' });
   }
 });
 

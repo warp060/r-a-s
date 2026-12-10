@@ -45,10 +45,10 @@ test('isValidStatusTransition enforces order lifecycle and RBAC', () => {
   assert.equal(isValidStatusTransition('completed', 'served', 'super_admin').valid, false);
 });
 
-test('canSendToKitchen blocks unpaid Razorpay orders and respects cash workflow', () => {
-  assert.equal(canSendToKitchen('razorpay', 'pending', true), false);
-  assert.equal(canSendToKitchen('razorpay', 'failed', true), false);
-  assert.equal(canSendToKitchen('razorpay', 'paid', false), true);
+test('canSendToKitchen blocks unpaid UPI orders and respects cash workflow', () => {
+  assert.equal(canSendToKitchen('upi', 'pending', true), false);
+  assert.equal(canSendToKitchen('upi', 'failed', true), false);
+  assert.equal(canSendToKitchen('upi', 'paid', false), true);
   assert.equal(canSendToKitchen('cash', 'pending', true), true);
   assert.equal(canSendToKitchen('cash', 'pending', false), false);
 });

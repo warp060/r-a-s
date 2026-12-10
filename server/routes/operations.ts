@@ -24,6 +24,7 @@ import {
   type OrderStatus,
 } from '../../src/utils/orderMath.ts';
 import { signTableToken } from '../utils/crypto.ts';
+import { resolvePublicBaseUrl } from '../utils/url.ts';
 import {
   requireAuth,
   requireRole,
@@ -80,9 +81,9 @@ operationsRouter.get(
         )
         .orderBy(asc(orders.placedAt));
 
-      // Exclude unpaid online Razorpay orders from Kitchen Display
+      // Exclude unpaid UPI orders from Kitchen Display
       const kitchenEligible = rows.filter(
-        (o) => !(o.paymentMethod === 'razorpay' && o.paymentStatus !== 'paid'),
+        (o) => !(o.paymentMethod === 'upi' && o.paymentStatus !== 'paid'),
       );
 
       const hydrated = await hydrateOrders(kitchenEligible);
@@ -121,9 +122,9 @@ operationsRouter.patch(
         return;
       }
 
-      if (existing.paymentMethod === 'razorpay' && existing.paymentStatus !== 'paid' && nextStatus !== 'cancelled') {
+      if (existing.paymentMethod === 'upi' && existing.paymentStatus !== 'paid' && nextStatus !== 'cancelled') {
         res.status(409).json({
-          error: 'Cannot prepare an unpaid online order before payment is verified.',
+          error: 'Cannot prepare an unpaid UPI order before payment is confirmed.',
         });
         return;
       }
@@ -547,8 +548,8 @@ operationsRouter.get(
       }
 
       const paymentBreakdown = {
-        razorpayPaidCents: allPayments
-          .filter((p) => p.method === 'razorpay' && p.status === 'paid')
+        upiPaidCents: allPayments
+          .filter((p) => p.method === 'upi' && p.status === 'paid')
           .reduce((s, p) => s + p.amountCents, 0),
         cashPaidCents: allPayments
           .filter((p) => p.method === 'cash' && p.status === 'paid')
@@ -875,7 +876,7 @@ operationsRouter.get(
           ),
         );
 
-      const baseUrl = `${req.protocol}://${req.get('host')}`;
+      const baseUrl = resolvePublicBaseUrl(req);
       const qrMap = new Map(qrs.map((q) => [q.tableId, q]));
 
       const enriched = await Promise.all(
@@ -957,7 +958,7 @@ operationsRouter.post(
         .where(eq(restaurants.id, restaurantId))
         .limit(1);
 
-      const baseUrl = `${req.protocol}://${req.get('host')}`;
+      const baseUrl = resolvePublicBaseUrl(req);
       const menuUrl = `${baseUrl}/dine/${rest.slug}/${encodeURIComponent(token)}`;
       const qrDataUrl = await QRCode.toDataURL(menuUrl, { width: 280, margin: 2 });
 
@@ -1058,7 +1059,7 @@ operationsRouter.post(
         .where(eq(restaurants.id, restaurantId))
         .limit(1);
 
-      const baseUrl = `${req.protocol}://${req.get('host')}`;
+      const baseUrl = resolvePublicBaseUrl(req);
       const menuUrl = `${baseUrl}/dine/${rest.slug}/${encodeURIComponent(newToken)}`;
       const qrDataUrl = await QRCode.toDataURL(menuUrl, { width: 280, margin: 2 });
 
@@ -1165,37 +1166,54 @@ operationsRouter.post(
         .where(and(eq(payments.id, id), eq(payments.restaurantId, restaurantId)))
         .limit(1);
 
-      if (!payRow || payRow.method !== 'cash') {
-        res.status(404).json({ error: 'Pending cash payment not found.' });
+      if (!payRow || (payRow.method !== 'cash' && payRow.method !== 'upi')) {
+        res.status(404).json({ error: 'Pending payment not found.' });
         return;
       }
 
       const now = new Date();
       const [updated] = await db
         .update(payments)
-        .set({ status: 'paid', updatedAt: now })
+        .set({
+          status: 'paid',
+          providerPaymentId:
+            payRow.providerPaymentId ??
+            (payRow.method === 'upi' ? `STAFF-VERIFIED-${req.authUser!.id}` : null),
+          updatedAt: now,
+        })
         .where(eq(payments.id, id))
         .returning();
 
+      const [existingOrder] = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.id, payRow.orderId))
+        .limit(1);
+
       await db
         .update(orders)
-        .set({ paymentStatus: 'paid', updatedAt: now })
+        .set({
+          paymentStatus: 'paid',
+          status: existingOrder?.status === 'placed' ? 'confirmed' : existingOrder?.status,
+          confirmedAt: existingOrder?.confirmedAt ?? now,
+          updatedAt: now,
+        })
         .where(eq(orders.id, payRow.orderId));
 
       await db.insert(paymentTransactions).values({
         restaurantId,
         paymentId: id,
-        eventType: 'cash_collected',
+        eventType: payRow.method === 'upi' ? 'upi_payment_confirmed' : 'cash_collected',
         amountCents: payRow.amountCents,
         providerRef: `ADMIN-${req.authUser!.id}`,
-        metadataJson: JSON.stringify({ collectedBy: req.authUser!.name }),
+        metadataJson: JSON.stringify({ collectedBy: req.authUser!.name, method: payRow.method }),
       });
 
       emitRestaurantEvent(restaurantId, ['admin'], 'payment:updated', updated);
       res.json({ payment: updated });
     } catch (error) {
-      console.error('Collect cash failed:', error);
-      res.status(500).json({ error: 'Failed to mark cash payment collected.' });
+      console.error('Collect payment failed:', error);
+      res.status(500).json({ error: 'Failed to mark payment collected.' });
     }
   },
 );
@@ -1386,13 +1404,29 @@ operationsRouter.patch(
         Math.min(30, Number(req.body?.serviceChargePercent ?? 5)),
       );
 
+      const rawScannerUrl = req.body?.upiScannerImageUrl
+        ? String(req.body.upiScannerImageUrl).trim()
+        : null;
+      const upiScannerImageUrl =
+        rawScannerUrl &&
+        (rawScannerUrl.startsWith('https://') || rawScannerUrl.startsWith('data:image/'))
+          ? rawScannerUrl
+          : null;
+
+      const upiId = String(req.body?.upiId ?? '').trim().slice(0, 120) || 'emberandoak@okaxis';
+      const upiMerchantName =
+        String(req.body?.upiMerchantName ?? '').trim().slice(0, 120) || 'Ember & Oak Bistro';
+
       const [updatedSettings] = await db
         .update(restaurantSettings)
         .set({
           taxRatePercent,
           serviceChargePercent,
           autoConfirmCashOrders: Boolean(req.body?.autoConfirmCashOrders),
-          razorpayEnabled: Boolean(req.body?.razorpayEnabled),
+          upiEnabled: Boolean(req.body?.upiEnabled),
+          upiId,
+          upiMerchantName,
+          upiScannerImageUrl,
           cashEnabled: Boolean(req.body?.cashEnabled),
           kitchenSoundEnabled: Boolean(req.body?.kitchenSoundEnabled),
           updatedAt: new Date(),

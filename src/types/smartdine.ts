@@ -26,10 +26,24 @@ export interface RestaurantSettingsData {
   taxRatePercent: number;
   serviceChargePercent: number;
   autoConfirmCashOrders: boolean;
-  razorpayEnabled: boolean;
+  upiEnabled: boolean;
+  upiId: string;
+  upiMerchantName: string;
+  upiScannerImageUrl?: string | null;
   cashEnabled: boolean;
   kitchenSoundEnabled?: boolean;
-  razorpayMode?: 'live' | 'sandbox';
+}
+
+export interface UpiPaymentSession {
+  orderId: number;
+  orderCode: string;
+  amountCents: number;
+  currency: string;
+  upiId: string;
+  merchantName: string;
+  upiUri: string;
+  qrDataUrl: string;
+  customScannerImageUrl?: string | null;
 }
 
 export interface CategoryItem {
@@ -203,7 +217,7 @@ export interface AdminAnalyticsData {
     orders: number;
   }>;
   paymentBreakdown: {
-    razorpayPaidCents: number;
+    upiPaidCents: number;
     cashPaidCents: number;
     pendingCents: number;
     refundedCents: number;

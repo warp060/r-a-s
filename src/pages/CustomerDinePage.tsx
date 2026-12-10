@@ -14,7 +14,7 @@ import { api, extractErrorMessage } from '../services/api';
 import { useRealtime } from '../hooks/useRealtime';
 import { FoodImage } from '../components/FoodImage';
 import { OrderTrackerCard } from '../components/OrderTrackerCard';
-import { RazorpayCheckoutModal } from '../components/RazorpayCheckoutModal';
+import { UpiScannerModal } from '../components/UpiScannerModal';
 import { ReceiptModal } from '../components/ReceiptModal';
 import type {
   CartEntry,
@@ -25,6 +25,7 @@ import type {
   RestaurantInfo,
   RestaurantSettingsData,
   TableRecord,
+  UpiPaymentSession,
 } from '../types/smartdine';
 import {
   calculateOrderTotals,
@@ -63,21 +64,15 @@ export function CustomerDinePage() {
 
   const [customerName, setCustomerName] = useState('');
   const [specialInstructions, setSpecialInstructions] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('razorpay');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   const [activeOrders, setActiveOrders] = useState<OrderRecord[]>([]);
   const [receiptOrder, setReceiptOrder] = useState<OrderRecord | null>(null);
-  const [pendingRazorpay, setPendingRazorpay] = useState<{
+  const [pendingUpi, setPendingUpi] = useState<{
     order: OrderRecord;
-    razorpay: {
-      orderId: string;
-      amount: number;
-      currency: string;
-      keyId: string;
-      mode: 'live' | 'sandbox';
-    };
+    upi: UpiPaymentSession;
   } | null>(null);
 
   const [assistanceType, setAssistanceType] = useState<'call_waiter' | 'request_bill' | 'water_refill'>('call_waiter');
@@ -94,7 +89,7 @@ export function CustomerDinePage() {
       );
       setData(res.data);
       setActiveOrders(res.data.recentOrders);
-      if (!res.data.settings.razorpayEnabled && res.data.settings.cashEnabled) {
+      if (!res.data.settings.upiEnabled && res.data.settings.cashEnabled) {
         setPaymentMethod('cash');
       }
     } catch (err) {
@@ -216,13 +211,7 @@ export function CustomerDinePage() {
       const idempotencyKey = `sd_${data.table.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const res = await api.post<{
         order: OrderRecord;
-        razorpay: {
-          orderId: string;
-          amount: number;
-          currency: string;
-          keyId: string;
-          mode: 'live' | 'sandbox';
-        } | null;
+        upi: UpiPaymentSession | null;
       }>('/public/orders', {
         tableToken: decodedToken,
         idempotencyKey,
@@ -242,10 +231,10 @@ export function CustomerDinePage() {
         ...prev.filter((o) => o.id !== createdOrder.id),
       ]);
 
-      if (paymentMethod === 'razorpay' && res.data.razorpay) {
-        setPendingRazorpay({
+      if (paymentMethod === 'upi' && res.data.upi) {
+        setPendingUpi({
           order: createdOrder,
-          razorpay: res.data.razorpay,
+          upi: res.data.upi,
         });
       } else {
         setCart([]);
@@ -420,6 +409,17 @@ export function CustomerDinePage() {
                     order={ord}
                     currency={currency}
                     onOpenReceipt={(o) => setReceiptOrder(o)}
+                    onRetryPayment={async (o) => {
+                      try {
+                        const { data: sessionRes } = await api.post<{ upi: UpiPaymentSession }>(
+                          '/public/payments/upi-session',
+                          { tableToken: decodedToken, orderId: o.id },
+                        );
+                        setPendingUpi({ order: o, upi: sessionRes.upi });
+                      } catch {
+                        // Ignore if session unavailable
+                      }
+                    }}
                   />
                 ))}
               </div>
@@ -841,19 +841,19 @@ export function CustomerDinePage() {
                       Payment Method
                     </p>
                     <div className="grid grid-cols-2 gap-2">
-                      {data.settings.razorpayEnabled && (
+                      {data.settings.upiEnabled && (
                         <button
                           type="button"
-                          onClick={() => setPaymentMethod('razorpay')}
+                          onClick={() => setPaymentMethod('upi')}
                           className={`rounded-xl border p-3 text-left transition-colors ${
-                            paymentMethod === 'razorpay'
+                            paymentMethod === 'upi'
                               ? 'border-teal-700 bg-teal-50/70 dark:border-teal-500 dark:bg-teal-950/30'
                               : 'border-stone-200 hover:bg-stone-50 dark:border-zinc-800'
                           }`}
                         >
-                          <p className="text-xs font-bold">Razorpay Online</p>
+                          <p className="text-xs font-bold">GPay / PhonePe QR</p>
                           <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                            UPI, Cards, Netbanking
+                            Scan UPI QR to pay
                           </p>
                         </button>
                       )}
@@ -927,8 +927,8 @@ export function CustomerDinePage() {
                   <span>
                     {submittingOrder
                       ? 'Submitting Order...'
-                      : paymentMethod === 'razorpay'
-                        ? 'Confirm & Pay Online'
+                      : paymentMethod === 'upi'
+                        ? 'Scan GPay / PhonePe QR'
                         : 'Place Cash Order'}
                   </span>
                   <span className="font-mono tabular-nums">
@@ -1027,26 +1027,26 @@ export function CustomerDinePage() {
         </div>
       )}
 
-      {/* Razorpay Server-Verified Checkout Modal */}
-      {pendingRazorpay && (
-        <RazorpayCheckoutModal
+      {/* GPay / PhonePe UPI Scanner Checkout Modal */}
+      {pendingUpi && (
+        <UpiScannerModal
           tableToken={decodedToken}
-          order={pendingRazorpay.order}
+          order={pendingUpi.order}
           restaurantName={data.restaurant.name}
-          razorpay={pendingRazorpay.razorpay}
+          upi={pendingUpi.upi}
           onVerified={(verifiedOrder) => {
             setActiveOrders((prev) => [
               verifiedOrder,
               ...prev.filter((o) => o.id !== verifiedOrder.id),
             ]);
-            setPendingRazorpay(null);
+            setPendingUpi(null);
             setCart([]);
             setSpecialInstructions('');
             setCartOpen(false);
             setOrdersTabOpen(true);
             setReceiptOrder(verifiedOrder);
           }}
-          onClose={() => setPendingRazorpay(null)}
+          onClose={() => setPendingUpi(null)}
         />
       )}
 

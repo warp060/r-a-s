@@ -7,7 +7,7 @@ import {
   verifyTableToken,
 } from './crypto';
 
-test('Razorpay HMAC-SHA256 verification accepts valid signatures and rejects tampered payloads', () => {
+test('HMAC-SHA256 verification accepts valid signatures and rejects tampered payloads', () => {
   const secret = 'test_webhook_secret_key_12345';
   const payload = 'order_ABC123|pay_XYZ789';
   const sig = computeHmacSha256(payload, secret);

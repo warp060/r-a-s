@@ -22,6 +22,7 @@ export function OrderTrackerCard({
   order,
   currency,
   onOpenReceipt,
+  onRetryPayment,
 }: OrderTrackerCardProps) {
   const isCancelled = order.status === 'cancelled';
   const currentIndex = ORDER_STATUS_FLOW.indexOf(order.status);
@@ -36,7 +37,7 @@ export function OrderTrackerCard({
             </span>
             <span aria-hidden="true">·</span>
             <span className="capitalize">
-              {order.paymentMethod === 'razorpay' ? 'Online' : 'Cash'} ({order.paymentStatus})
+              {order.paymentMethod === 'upi' ? 'GPay / PhonePe UPI' : 'Cash'} ({order.paymentStatus})
             </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
@@ -53,10 +54,22 @@ export function OrderTrackerCard({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <span className="font-mono text-base font-bold tabular-nums text-zinc-900 dark:text-white">
             {formatCurrency(order.totalCents, currency)}
           </span>
+          {order.paymentMethod === 'upi' &&
+            order.paymentStatus !== 'paid' &&
+            order.status !== 'cancelled' &&
+            onRetryPayment && (
+              <button
+                type="button"
+                onClick={() => onRetryPayment(order)}
+                className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+              >
+                Scan &amp; Pay UPI
+              </button>
+            )}
           <button
             type="button"
             onClick={() => onOpenReceipt(order)}

@@ -292,13 +292,13 @@ export function AdminPaymentsTab({
                   {formatCurrency(pay.amountCents, currency)}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  {pay.method === 'cash' && pay.status === 'pending' && (
+                  {pay.status === 'pending' && (
                     <button
                       type="button"
                       onClick={() => collectCash(pay.id)}
                       className="rounded-md bg-teal-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-800"
                     >
-                      Mark Cash Paid
+                      {pay.method === 'upi' ? 'Verify UPI Paid' : 'Mark Cash Paid'}
                     </button>
                   )}
                   {pay.status === 'paid' && (

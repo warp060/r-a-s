@@ -41,7 +41,10 @@ export const restaurantSettings = pgTable('restaurant_settings', {
   taxRatePercent: integer('tax_rate_percent').notNull().default(5), // 5% GST
   serviceChargePercent: integer('service_charge_percent').notNull().default(5),
   autoConfirmCashOrders: boolean('auto_confirm_cash_orders').notNull().default(true),
-  razorpayEnabled: boolean('razorpay_enabled').notNull().default(true),
+  upiEnabled: boolean('upi_enabled').notNull().default(true),
+  upiId: text('upi_id').notNull().default('emberandoak@okaxis'),
+  upiMerchantName: text('upi_merchant_name').notNull().default('Ember & Oak Bistro'),
+  upiScannerImageUrl: text('upi_scanner_image_url'),
   cashEnabled: boolean('cash_enabled').notNull().default(true),
   kitchenSoundEnabled: boolean('kitchen_sound_enabled').notNull().default(true),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -195,7 +198,7 @@ export const orders = pgTable(
     customerName: text('customer_name'),
     idempotencyKey: text('idempotency_key').unique(),
     status: text('status').notNull().default('placed'), // placed, confirmed, preparing, ready, served, completed, cancelled
-    paymentMethod: text('payment_method').notNull().default('razorpay'), // razorpay, cash
+    paymentMethod: text('payment_method').notNull().default('upi'), // upi, cash
     paymentStatus: text('payment_status').notNull().default('pending'), // pending, paid, failed, refunded
     subtotalCents: integer('subtotal_cents').notNull(),
     taxCents: integer('tax_cents').notNull().default(0),
@@ -250,7 +253,7 @@ export const payments = pgTable(
     orderId: integer('order_id')
       .notNull()
       .references(() => orders.id, { onDelete: 'cascade' }),
-    method: text('method').notNull(), // razorpay, cash
+    method: text('method').notNull(), // upi, cash
     providerOrderId: text('provider_order_id'),
     providerPaymentId: text('provider_payment_id'),
     providerSignature: text('provider_signature'),

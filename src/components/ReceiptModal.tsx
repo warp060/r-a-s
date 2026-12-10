@@ -124,7 +124,7 @@ export function ReceiptModal({ order, restaurant, onClose }: ReceiptModalProps) 
           <div className="flex justify-between">
             <span>Payment Method</span>
             <span className="font-semibold uppercase">
-              {order.paymentMethod === 'razorpay' ? 'Razorpay Online' : 'Cash at Counter'}
+              {order.paymentMethod === 'upi' ? 'GPay / PhonePe UPI' : 'Cash at Counter'}
             </span>
           </div>
           <div className="mt-1 flex justify-between">
@@ -133,7 +133,7 @@ export function ReceiptModal({ order, restaurant, onClose }: ReceiptModalProps) 
           </div>
           {order.payment?.providerPaymentId && (
             <div className="mt-1 flex justify-between">
-              <span>Gateway Ref</span>
+              <span>UPI / Ref ID</span>
               <span className="font-mono">{order.payment.providerPaymentId}</span>
             </div>
           )}

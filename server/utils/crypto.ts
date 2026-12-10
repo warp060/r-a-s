@@ -23,23 +23,6 @@ export function getQrSigningSecret(): string {
   return configured && configured.length >= 16 ? configured : deriveRuntimeSecret('qr');
 }
 
-export function getRazorpayConfig(): {
-  keyId: string;
-  keySecret: string;
-  isLiveConfigured: boolean;
-} {
-  const keyId = process.env['RAZORPAY_KEY_ID']?.trim() ?? '';
-  const keySecret = process.env['RAZORPAY_KEY_SECRET']?.trim() ?? '';
-  if (keyId && keySecret) {
-    return { keyId, keySecret, isLiveConfigured: true };
-  }
-  return {
-    keyId: 'rzp_test_smartdine_sandbox',
-    keySecret: deriveRuntimeSecret('razorpay_sandbox'),
-    isLiveConfigured: false,
-  };
-}
-
 export function computeHmacSha256(payload: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 }

@@ -298,9 +298,9 @@ export function AdminDashboardPage() {
                     </div>
 
                     <div className="rounded-2xl border border-stone-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
-                      <p className="text-xs font-medium text-zinc-500">Online vs Cash Paid</p>
+                      <p className="text-xs font-medium text-zinc-500">UPI vs Cash Paid</p>
                       <p className="mt-2 font-mono text-2xl font-bold tabular-nums">
-                        {formatCurrency(analytics.paymentBreakdown.razorpayPaidCents, currency)}
+                        {formatCurrency(analytics.paymentBreakdown.upiPaidCents, currency)}
                       </p>
                       <p className="mt-1 text-xs text-zinc-500">
                         Cash paid: {formatCurrency(analytics.paymentBreakdown.cashPaidCents, currency)}

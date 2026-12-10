@@ -64,6 +64,22 @@ export function AdminTeamSettingsTab() {
     }
   };
 
+  const handleScannerFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !settings) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Scanner image must be smaller than 2 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSettings({ ...settings, upiScannerImageUrl: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!restaurant || !settings) return;
@@ -79,11 +95,14 @@ export function AdminTeamSettingsTab() {
         taxRatePercent: settings.taxRatePercent,
         serviceChargePercent: settings.serviceChargePercent,
         autoConfirmCashOrders: settings.autoConfirmCashOrders,
-        razorpayEnabled: settings.razorpayEnabled,
+        upiEnabled: settings.upiEnabled,
+        upiId: settings.upiId,
+        upiMerchantName: settings.upiMerchantName,
+        upiScannerImageUrl: settings.upiScannerImageUrl ?? null,
         cashEnabled: settings.cashEnabled,
         kitchenSoundEnabled: settings.kitchenSoundEnabled ?? true,
       });
-      setMessage('Restaurant settings saved to Cloud SQL.');
+      setMessage('Restaurant settings saved to PostgreSQL.');
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to save settings.'));
     } finally {
@@ -273,14 +292,78 @@ export function AdminTeamSettingsTab() {
 
             <div className="space-y-2.5 border-t border-stone-100 pt-3 text-xs dark:border-zinc-800">
               <label className="flex items-center justify-between">
-                <span>Accept Razorpay Online Payments</span>
+                <span>Accept GPay / PhonePe UPI Scanner</span>
                 <input
                   type="checkbox"
-                  checked={settings.razorpayEnabled}
-                  onChange={(e) => setSettings({ ...settings, razorpayEnabled: e.target.checked })}
+                  checked={settings.upiEnabled}
+                  onChange={(e) => setSettings({ ...settings, upiEnabled: e.target.checked })}
                   className="h-4 w-4 accent-teal-700"
                 />
               </label>
+
+              {settings.upiEnabled && (
+                <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3 dark:border-zinc-800 dark:bg-zinc-950">
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                      Merchant UPI ID (VPA for GPay / PhonePe)
+                    </label>
+                    <input
+                      type="text"
+                      value={settings.upiId}
+                      onChange={(e) => setSettings({ ...settings, upiId: e.target.value })}
+                      placeholder="merchant@okaxis"
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                      UPI Display Name
+                    </label>
+                    <input
+                      type="text"
+                      value={settings.upiMerchantName}
+                      onChange={(e) =>
+                        setSettings({ ...settings, upiMerchantName: e.target.value })
+                      }
+                      placeholder="Ember & Oak Bistro"
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                      Custom GPay / PhonePe QR Scanner Image (optional)
+                    </label>
+                    <p className="mt-0.5 text-[10px] text-zinc-500 dark:text-zinc-400">
+                      Leave empty to auto-generate an exact-amount UPI QR code for each order.
+                    </p>
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleScannerFileChange}
+                        className="block w-full text-[11px] text-zinc-600 file:mr-2 file:rounded-md file:border-0 file:bg-zinc-200 file:px-2.5 file:py-1 file:text-[11px] file:font-semibold dark:text-zinc-300 dark:file:bg-zinc-800"
+                      />
+                      {settings.upiScannerImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setSettings({ ...settings, upiScannerImageUrl: null })}
+                          className="shrink-0 rounded-md border border-stone-300 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:border-zinc-700"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    {settings.upiScannerImageUrl && (
+                      <img
+                        src={settings.upiScannerImageUrl}
+                        alt="Merchant UPI Scanner Preview"
+                        className="mt-2 h-24 w-24 rounded-lg border border-stone-200 bg-white object-contain p-1"
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+
               <label className="flex items-center justify-between">
                 <span>Accept Cash at Counter</span>
                 <input

@@ -20,6 +20,7 @@ interface PublicRestaurantResponse {
   restaurant: RestaurantInfo;
   tables: TableRecord[];
   sampleQrDataUrl: string | null;
+  sampleQrUrl?: string | null;
 }
 
 export function LandingPage() {
@@ -118,7 +119,7 @@ export function LandingPage() {
               </h1>
               <p className="mt-5 max-w-xl text-base leading-relaxed text-zinc-600 dark:text-zinc-400">
                 Complete table-side QR ordering connected directly to your live Kitchen Display
-                System, floor service team, Razorpay checkout verification, and real-time
+                System, floor service team, GPay &amp; PhonePe UPI scanner checkout, and real-time
                 restaurant analytics.
               </p>
 
@@ -163,6 +164,11 @@ export function LandingPage() {
                     Each table carries an HMAC-verified token so guests open their exact table menu
                     without login or manual table entry.
                   </p>
+                  {data.sampleQrUrl && (
+                    <p className="mt-1.5 truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                      QR Target: {data.sampleQrUrl}
+                    </p>
+                  )}
                   <Link
                     to={primaryDinePath}
                     className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800 dark:text-teal-400"
@@ -204,7 +210,7 @@ export function LandingPage() {
               </h2>
               <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
                 Launch any active table session directly to experience the mobile-first guest menu,
-                cart, Razorpay checkout, and live order tracker.
+                cart, GPay &amp; PhonePe QR checkout, and live order tracker.
               </p>
             </div>
             <p className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
@@ -276,7 +282,7 @@ export function LandingPage() {
                 Customer QR Dining
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-                Zero-signup digital menu, dish add-ons, Razorpay UPI &amp; card verification, live
+                Zero-signup digital menu, dish add-ons, GPay &amp; PhonePe UPI QR scanner, live
                 order progress, and instant waiter calls.
               </p>
             </Link>

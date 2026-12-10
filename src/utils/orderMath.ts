@@ -7,7 +7,7 @@ export type OrderStatus =
   | 'completed'
   | 'cancelled';
 
-export type PaymentMethod = 'razorpay' | 'cash';
+export type PaymentMethod = 'upi' | 'cash';
 export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
 
 export type UserRole =
@@ -115,7 +115,7 @@ export function canSendToKitchen(
   paymentStatus: PaymentStatus,
   autoConfirmCashOrders: boolean,
 ): boolean {
-  if (paymentMethod === 'razorpay') {
+  if (paymentMethod === 'upi') {
     return paymentStatus === 'paid';
   }
   return autoConfirmCashOrders || paymentStatus === 'paid';

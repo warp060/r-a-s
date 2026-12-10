@@ -433,7 +433,7 @@ function KdsTicketCard({
             <span className="font-mono">{order.orderCode}</span>
           </div>
           <p className="mt-1 text-xs text-zinc-400">
-            {order.tableLabel} · {order.paymentMethod === 'razorpay' ? 'Paid Online' : 'Cash Order'}
+            {order.tableLabel} · {order.paymentMethod === 'upi' ? 'Paid via UPI' : 'Cash Order'}
           </p>
         </div>
 
