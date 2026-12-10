@@ -23,3 +23,10 @@ npm run dev
 ```
 
 The server listens on `http://localhost:3000`.
+
+## Deploying Online (Render / Railway + Cloud Postgres)
+
+1. Push to GitHub and create a Web Service (or use `render.yaml` Blueprint on Render / auto-detect on Railway).
+2. Set **Build Command**: `npm install && npm run build` and **Start Command**: `npm start` (with `NODE_ENV=production`).
+3. Connect a PostgreSQL database and set `DATABASE_URL` (plus `JWT_SECRET` and `QR_SIGNING_SECRET`). On first request, the server automatically creates any missing tables from `database/schema.sql` and seeds demo restaurant data.
+4. *(Optional)* If you keep a separate Netlify frontend, set `VITE_API_URL=https://<your-render-or-railway-url>` in Netlify's environment variables and redeploy.

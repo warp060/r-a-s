@@ -1,5 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, pool } from './index.ts';
 import {
   categories,
   foodCustomizations,
@@ -28,6 +30,20 @@ export const GENERATED_IMAGES = {
 };
 
 export async function ensureSeedData(): Promise<number> {
+  if (!seeded) {
+    // Auto-bootstrap schema on fresh Cloud SQL / Render / Railway Postgres databases
+    const tableCheck = await pool.query<{ tbl: string | null }>(
+      "SELECT to_regclass('public.roles') AS tbl",
+    );
+    if (!tableCheck.rows[0]?.tbl) {
+      const schemaPath = path.resolve(process.cwd(), 'database', 'schema.sql');
+      if (fs.existsSync(schemaPath)) {
+        const schemaSql = fs.readFileSync(schemaPath, 'utf8');
+        await pool.query(schemaSql);
+      }
+    }
+  }
+
   if (seeded) {
     const existing = await db
       .select({ id: restaurants.id })

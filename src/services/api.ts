@@ -11,8 +11,10 @@ export function getInMemoryAuthToken(): string | null {
   return inMemoryJwtToken;
 }
 
+const apiOrigin = (import.meta.env.VITE_API_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
+
 export const api = axios.create({
-  baseURL: '/api',
+  baseURL: apiOrigin ? `${apiOrigin}/api` : '/api',
   headers: {
     'Content-Type': 'application/json',
   },

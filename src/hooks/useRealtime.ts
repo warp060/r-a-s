@@ -29,7 +29,8 @@ export function useRealtime(config: DashboardSubscription | TableSubscription | 
   useEffect(() => {
     if (!config || !joinKey) return;
 
-    const socket: Socket = io({
+    const apiOrigin = (import.meta.env.VITE_API_URL as string | undefined)?.trim().replace(/\/+$/, '') || undefined;
+    const socket: Socket = io(apiOrigin, {
       path: '/socket.io',
       transports: ['websocket', 'polling'],
       reconnection: true,
