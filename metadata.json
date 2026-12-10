@@ -1,0 +1,6 @@
+{
+  "name": "SMART DINE",
+  "description": "Scan. Order. Track. Enjoy. Full-stack QR dine-in restaurant automation platform with real-time kitchen display, staff floor management, admin analytics, and Razorpay payments.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
